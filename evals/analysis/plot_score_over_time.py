@@ -21,10 +21,10 @@ def setup_mpl():
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import pyplot as plt, font_manager
-    font_path = "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"
-    if Path(font_path).is_file():
-        font_manager.fontManager.addfont(font_path)
-        plt.rcParams["font.family"] = "Droid Sans Fallback"
+    cjk_font = "/usr/share/fonts/truetype/arphic-gbsn00lp/gbsn00lp.ttf"
+    if Path(cjk_font).is_file():
+        font_manager.fontManager.addfont(cjk_font)
+        plt.rcParams["font.family"] = font_manager.FontProperties(fname=cjk_font).get_name()
     plt.rcParams["axes.unicode_minus"] = False
     return plt
 
@@ -95,7 +95,7 @@ def main(argv=None):
         0.01, 0.01,
         "口径：在断网容器中按原顺序重放轨迹命令（pytest / pip / 下载工具置空桩，剔除 PyPI 抄包污染），保留真实 shell 目录状态；\n"
         "每 5 分钟切片恢复未修改测试离线评分，任务结束后分数保持。横轴为扣除宿主机休眠中断后的活跃运行时长。\n"
-        "注：Pi single 在 sqlparse 首次尝试(0–8 分钟)的子进程日志被第 2 次重试覆盖，其 5/10 分钟切片不含该段修改，故 4 题均分在这两点略偏低。",
+        "注：Pi single 在 sqlparse 首次尝试(0-8 分钟)的子进程日志被第 2 次重试覆盖，其 5/10 分钟切片不含该段修改，故 4 题均分在这两点略偏低。",
         fontsize=9.5, color="#666666",
     )
     fig.subplots_adjust(left=0.07, right=0.98, top=0.91, bottom=0.25)
@@ -148,7 +148,7 @@ def main(argv=None):
     fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=4, frameon=False, fontsize=10.5)
     fig.text(
         0.02, 0.012,
-        "* sqlparse 的 Pi single 第 1 次尝试(0–8 分钟)日志被第 2 次重试覆盖，5/10 分钟切片仅含第 2 次尝试修改（偏低）。横轴均为扣除宿主机休眠后的活跃时长。\n"
+        "* sqlparse 的 Pi single 第 1 次尝试(0-8 分钟)日志被第 2 次重试覆盖，5/10 分钟切片仅含第 2 次尝试修改（偏低）。横轴均为扣除宿主机休眠后的活跃时长。\n"
         "所有曲线均在断网容器重放（不执行网络下载，无 PyPI 抄包污染），恢复 pristine tests 后离线评分；跑完任务后继续维持其最终得分。",
         fontsize=9.5, color="#666666",
     )

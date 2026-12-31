@@ -1,0 +1,254 @@
+{
+  "mean4": {
+    "claude-single": [
+      0.16523675,
+      0.496096,
+      0.89181025,
+      0.8967015,
+      0.998481,
+      1.0
+    ],
+    "pi-single": [
+      0.142147,
+      0.61738425,
+      0.84126675,
+      0.946356,
+      0.970269,
+      0.970269
+    ],
+    "claude-hybrid": [
+      0.12628775,
+      0.30684325,
+      0.32962975,
+      0.32962975,
+      0.32962975,
+      0.32962975
+    ],
+    "pi-hybrid": [
+      0.13628774999999999,
+      0.36291825,
+      0.8937265,
+      0.90125875,
+      0.90125875,
+      0.90125875
+    ]
+  },
+  "mean3": {
+    "claude-single": [
+      0.19060566666666667,
+      0.398418,
+      0.8622686666666667,
+      0.8622686666666667,
+      0.9979746666666667,
+      1.0
+    ],
+    "pi-single": [
+      0.18952933333333333,
+      0.823179,
+      0.8622686666666667,
+      0.9603586666666667,
+      0.9603586666666667,
+      0.9603586666666667
+    ],
+    "claude-hybrid": [
+      0.16838366666666665,
+      0.40912433333333337,
+      0.43950633333333333,
+      0.43950633333333333,
+      0.43950633333333333,
+      0.43950633333333333
+    ],
+    "pi-hybrid": [
+      0.181717,
+      0.181717,
+      0.8619253333333333,
+      0.868345,
+      0.868345,
+      0.868345
+    ]
+  },
+  "per_task": {
+    "claude-single/flask": [
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "claude-single/sqlparse": [
+      0.08913,
+      0.78913,
+      0.980435,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "claude-single/duo": [
+      0.385185,
+      0.985185,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "claude-single/trio": [
+      0.186632,
+      0.210069,
+      0.586806,
+      0.586806,
+      0.993924,
+      1.0
+    ],
+    "pi-single/flask": [
+      0.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "pi-single/sqlparse": [
+      0.0,
+      0.0,
+      0.778261,
+      0.904348,
+      1.0,
+      1.0
+    ],
+    "pi-single/duo": [
+      0.358519,
+      0.934815,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "pi-single/trio": [
+      0.210069,
+      0.534722,
+      0.586806,
+      0.881076,
+      0.881076,
+      0.881076
+    ],
+    "claude-hybrid/flask": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "claude-hybrid/sqlparse": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "claude-hybrid/duo": [
+      0.318519,
+      0.318519,
+      0.318519,
+      0.318519,
+      0.318519,
+      0.318519
+    ],
+    "claude-hybrid/trio": [
+      0.186632,
+      0.908854,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "pi-hybrid/flask": [
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "pi-hybrid/sqlparse": [
+      0.0,
+      0.906522,
+      0.98913,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "pi-hybrid/duo": [
+      0.358519,
+      0.358519,
+      0.980741,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "pi-hybrid/trio": [
+      0.186632,
+      0.186632,
+      0.605035,
+      0.605035,
+      0.605035,
+      0.605035
+    ]
+  },
+  "official_final_reward": {
+    "claude-single/flask": 1.0,
+    "claude-single/sqlparse": 1.0,
+    "claude-single/duo": 1.0,
+    "claude-single/trio": 1.0,
+    "pi-single/flask": 1.0,
+    "pi-single/sqlparse": 1.0,
+    "pi-single/duo": 1.0,
+    "pi-single/trio": 0.881076,
+    "claude-hybrid/flask": 1.0,
+    "claude-hybrid/sqlparse": 1.0,
+    "claude-hybrid/duo": 1.0,
+    "claude-hybrid/trio": 1.0,
+    "pi-hybrid/flask": 1.0,
+    "pi-hybrid/sqlparse": 1.0,
+    "pi-hybrid/duo": 1.0,
+    "pi-hybrid/trio": 1.0
+  },
+  "replay_final_reward": {
+    "claude-single/flask": 1.0,
+    "claude-single/sqlparse": 1.0,
+    "claude-single/duo": 1.0,
+    "claude-single/trio": 1.0,
+    "pi-single/flask": 1.0,
+    "pi-single/sqlparse": 1.0,
+    "pi-single/duo": 1.0,
+    "pi-single/trio": 0.881076,
+    "claude-hybrid/flask": 0.0,
+    "claude-hybrid/sqlparse": 0.0,
+    "claude-hybrid/duo": 0.318519,
+    "claude-hybrid/trio": 1.0,
+    "pi-hybrid/flask": 1.0,
+    "pi-hybrid/sqlparse": 1.0,
+    "pi-hybrid/duo": 1.0,
+    "pi-hybrid/trio": 0.605035
+  },
+  "fidelity_equal_ratio": {
+    "claude-single/flask": 1.0,
+    "claude-single/sqlparse": 1.0,
+    "claude-single/duo": 1.0,
+    "claude-single/trio": 1.0,
+    "pi-single/flask": 1.0,
+    "pi-single/sqlparse": 1.0,
+    "pi-single/duo": 1.0,
+    "pi-single/trio": 1.0,
+    "claude-hybrid/flask": 0.9143,
+    "claude-hybrid/sqlparse": 0.2917,
+    "claude-hybrid/duo": 0.4516,
+    "claude-hybrid/trio": 1.0,
+    "pi-hybrid/flask": 1.0,
+    "pi-hybrid/sqlparse": 1.0,
+    "pi-hybrid/duo": 1.0,
+    "pi-hybrid/trio": 0.7344
+  }
+}
