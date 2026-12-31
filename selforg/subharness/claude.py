@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .base import SubAgentEvent, SubAgentSpec, SubHarness
+from .base import SubAgentEvent, SubAgentSpec, SubHarness, text_of
 
 
 class ClaudeCodeSubHarness(SubHarness):
@@ -61,6 +61,7 @@ class ClaudeCodeSubHarness(SubHarness):
                 if block.get("type") == "text" and block.get("text"):
                     texts.append(block["text"])
                 elif block.get("type") == "tool_use":
+                    state.setdefault("tool_names", {})[block.get("id")] = block.get("name")
                     events.append(SubAgentEvent("tool_call", {
                         "id": block.get("id"), "name": block.get("name"), "args": block.get("input"),
                     }))
@@ -68,6 +69,20 @@ class ClaudeCodeSubHarness(SubHarness):
             if text:
                 state["final_text"] = text
                 events.append(SubAgentEvent("message", {"text": text}))
+            return events
+        if kind == "user":
+            msg = obj.get("message") or {}
+            content = msg.get("content") or []
+            events: list[SubAgentEvent] = []
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    tid = block.get("tool_use_id")
+                    events.append(SubAgentEvent("tool_result", {
+                        "id": tid,
+                        "name": state.get("tool_names", {}).get(tid, ""),
+                        "is_error": bool(block.get("is_error")),
+                        "output": text_of(block.get("content"))[:2000],
+                    }))
             return events
         if kind == "result":
             usage = obj.get("usage") or {}

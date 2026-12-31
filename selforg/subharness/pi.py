@@ -49,6 +49,12 @@ class PiSubHarness(SubHarness):
             return [SubAgentEvent("tool_call", {
                 "id": obj.get("toolCallId"), "name": obj.get("toolName"), "args": obj.get("args"),
             })]
+        if kind == "tool_execution_end":
+            result = obj.get("result") or {}
+            return [SubAgentEvent("tool_result", {
+                "id": obj.get("toolCallId"), "name": obj.get("toolName"),
+                "is_error": bool(obj.get("isError")), "output": text_of(result.get("content"))[:2000],
+            })]
         if kind == "message_end":
             msg = obj.get("message") or {}
             if msg.get("role") != "assistant":

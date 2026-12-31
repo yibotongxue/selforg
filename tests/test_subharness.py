@@ -303,3 +303,38 @@ class ClaudeNoiseFilterTests(unittest.IsolatedAsyncioTestCase):
             saved = log_path.read_text(encoding="utf-8")
             self.assertNotIn("thinking_tokens", saved)
             self.assertEqual(sum(1 for e in events if e.kind == "session"), 1)
+
+
+class ToolResultEventTests(unittest.TestCase):
+    def test_pi_tool_execution_end_emits_tool_result(self):
+        h = PiSubHarness()
+        state = {}
+        evs = h.handle_event({
+            "type": "tool_execution_end", "toolCallId": "tc1", "toolName": "bash",
+            "isError": True, "result": {"content": [{"type": "text", "text": "boom"}]},
+        }, state)
+        self.assertEqual(len(evs), 1)
+        self.assertEqual(evs[0].kind, "tool_result")
+        self.assertEqual(evs[0].data["id"], "tc1")
+        self.assertEqual(evs[0].data["name"], "bash")
+        self.assertTrue(evs[0].data["is_error"])
+        self.assertEqual(evs[0].data["output"], "boom")
+
+    def test_claude_user_tool_result_recalls_tool_name(self):
+        h = ClaudeCodeSubHarness()
+        state = {}
+        start_evs = h.handle_event({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}},
+        ]}}, state)
+        self.assertEqual(start_evs[0].kind, "tool_call")
+        end_evs = h.handle_event({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_1", "is_error": False, "content": [
+                {"type": "text", "text": "a.txt"},
+            ]},
+        ]}}, state)
+        self.assertEqual(len(end_evs), 1)
+        self.assertEqual(end_evs[0].kind, "tool_result")
+        self.assertEqual(end_evs[0].data["id"], "toolu_1")
+        self.assertEqual(end_evs[0].data["name"], "Bash")
+        self.assertFalse(end_evs[0].data["is_error"])
+        self.assertEqual(end_evs[0].data["output"], "a.txt")
