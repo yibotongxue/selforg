@@ -93,7 +93,7 @@ def main() -> None:
             shutil.copy2(traj, persist_dir / traj.name)
         except OSError:
             pass
-    for fname in ("status.json", "events.jsonl"):
+    for fname in ("status.json", "events.jsonl", "timeline.jsonl"):
         if (run_dir / fname).is_file():
             try:
                 shutil.copy2(run_dir / fname, persist_dir / fname)

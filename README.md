@@ -85,7 +85,8 @@ python3 -m selforg export runs/my-run
 典型 run 目录：
 - `state.sqlite3`：权威任务板/消息/成果/组织状态；`status.json`、`result.md`（goal 完成时生成）、`events.jsonl` 为导出投影。
 - `submitted/`（仅非 single 且 goal 显式完成时生成）：`READY` 标记 + `work/shared/` 工作区快照，是 Harbor separate verifier 评分的依据。
-- `subharness-<agent_id>.jsonl` 与 `subharness-*.state/`：每个子 harness 的原始 JSONL 事件流日志和状态目录。
+- `subharness-<agent_id>.jsonl` 与 `subharness-*.state/`：每个子 harness 的原始 JSONL 事件流日志和状态目录；重试的第 2 次起写到 `subharness-<agent_id>-attempt<N>.jsonl`，不覆盖前一次日志。
+- `timeline.jsonl`：逐步执行时间线（append-only）。每条含全局 `seq`、`agent_seq`、单调时钟相对秒数 `t_mono`（不受宿主机休眠墙钟跳变影响）、`wall_ts`/`wall_iso`、`agent_id`、`attempt`、`kind`；工具步骤另有 `step`（该 agent 第几次工具调用）、`call_id`、`tool`、`duration_ms`、`is_error` 与参数摘要，usage 步骤含 token 增量与累计值。
 
 注意：旧 `dataset/protected.toml` 等带旧字段（`tools`、`native_runtime` 等）的配置已更新为新格式；`protect_hidden_answers = true` 现在只校验输入文件不含答案字段，**内层 CLI 原生 bash/文件工具的隔离必须由外层 Harbor 容器和独立 verifier 提供**。
 

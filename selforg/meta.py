@@ -20,6 +20,7 @@ from .coord import Board, read_organization_skill
 from .state_port import StateBackend
 from .store import Conflict
 from .subharness import SubAgentEvent, SubAgentResult, SubAgentSpec, SubHarness, create_subharness
+from .timeline import Timeline
 
 HARNESS_ROOT = str(Path(__file__).resolve().parent.parent)
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
@@ -65,6 +66,8 @@ class MetaRunner:
         self.results: dict[str, Any] = {}
         self.agent_outcomes: dict[str, dict[str, Any]] = {}
         self.tasks: dict[str, asyncio.Task] = {}
+        self.timeline = Timeline(self.run_dir)
+        self.agent_attempt: dict[str, int] = {}
 
     def prepare(self) -> None:
         snap = self.backend.snapshot()
@@ -163,7 +166,8 @@ class MetaRunner:
             }
         }
 
-    def _handle_event(self, agent_id: str, ev: SubAgentEvent) -> None:
+    def _handle_event(self, agent_id: str, ev: SubAgentEvent, attempt: int | None = None) -> None:
+        att = self.agent_attempt.get(agent_id, 1) if attempt is None else attempt
         if ev.kind == "usage":
             cursor = self.usage_cursor.setdefault(agent_id, {"input_tokens": 0.0, "output_tokens": 0.0, "cost_usd": 0.0})
             cur_in = float(ev.data.get("input_tokens", 0))
@@ -172,9 +176,11 @@ class MetaRunner:
             new_out = max(0, int(cur_out - cursor["output_tokens"]))
             cursor["input_tokens"] = cur_in
             cursor["output_tokens"] = cur_out
+            cost_delta: float | None = None
             if ev.data.get("cost_usd") is not None:
                 cur_c = float(ev.data["cost_usd"])
-                self.cost_usd = (self.cost_usd or 0.0) + max(0.0, cur_c - cursor["cost_usd"])
+                cost_delta = max(0.0, cur_c - cursor["cost_usd"])
+                self.cost_usd = (self.cost_usd or 0.0) + cost_delta
                 cursor["cost_usd"] = cur_c
             totals = self.usage_by_agent.get(agent_id, {"input_tokens": 0, "output_tokens": 0})
             self.usage_by_agent[agent_id] = {
@@ -183,12 +189,40 @@ class MetaRunner:
             }
             if new_in or new_out:
                 self.backend.record_usage(agent_id, {"input_tokens": new_in, "output_tokens": new_out})
+            self.timeline.record(
+                "usage", agent_id=agent_id, attempt=att,
+                step=self.timeline.agent_tool_steps.get(agent_id, 0) or None,
+                input_tokens=new_in, output_tokens=new_out,
+                input_tokens_cum=int(cur_in), output_tokens_cum=int(cur_out),
+                cost_usd=round(cost_delta, 8) if cost_delta is not None else None,
+            )
         elif ev.kind == "tool_call":
-            self.backend.log(agent_id, "sub_tool_call", {"tool": ev.data.get("name")})
+            rec = self.timeline.tool_call_started(
+                agent_id, att, ev.data.get("id"), str(ev.data.get("name") or ""), ev.data.get("args"),
+            )
+            self.backend.log(agent_id, "sub_tool_call", {
+                "tool": ev.data.get("name"), "call_id": rec["call_id"],
+                "step": rec["step"], "attempt": att,
+            })
+        elif ev.kind == "tool_result":
+            rec = self.timeline.tool_call_finished(
+                agent_id, att, ev.data.get("id"), ev.data.get("name"),
+                ev.data.get("is_error"), ev.data.get("output"),
+            )
+            self.backend.log(agent_id, "sub_tool_result", {
+                "tool": rec.get("tool"), "call_id": rec.get("call_id"), "step": rec.get("step"),
+                "duration_ms": rec.get("duration_ms"), "is_error": rec.get("is_error"), "attempt": att,
+            })
         elif ev.kind == "message":
             self.backend.log(agent_id, "sub_message", {"preview": str(ev.data.get("text", ""))[:300]})
+            self.timeline.record(
+                "message", agent_id=agent_id, attempt=att,
+                step=self.timeline.agent_tool_steps.get(agent_id, 0) or None,
+                preview=str(ev.data.get("text", "")).replace("\n", " ")[:200] or None,
+            )
         elif ev.kind == "error":
             self.backend.log(agent_id, "sub_error", {"error": str(ev.data.get("error", ""))[:500]})
+            self.timeline.record("error", agent_id=agent_id, attempt=att, error=str(ev.data.get("error", ""))[:300])
 
     def _usage_totals(self) -> dict[str, int]:
         return {
@@ -235,9 +269,14 @@ class MetaRunner:
             nonlocal_result = None
             for attempt in range(1, max_attempts + 1):
                 self.usage_cursor[agent_id] = {"input_tokens": 0.0, "output_tokens": 0.0, "cost_usd": 0.0}
+                self.agent_attempt[agent_id] = attempt
                 attempt_no[0] = attempt
+                cur_log_path = spec.log_path
+                if attempt > 1 and cur_log_path is not None:
+                    lp = Path(cur_log_path)
+                    cur_log_path = lp.with_name(f"{lp.stem}-attempt{attempt}{lp.suffix}")
                 cur_spec = spec if attempt == 1 else replace(
-                    spec, session_id=None,
+                    spec, session_id=None, log_path=cur_log_path,
                     prompt=spec.prompt + (
                         "\n\n[Recovery notice: your previous process exited with an error before finishing. "
                         "Files already written are still in your workspace/board; inspect current state first "
@@ -245,10 +284,24 @@ class MetaRunner:
                     ),
                 )
                 try:
-                    result = await harness.run(cur_spec, on_event=lambda ev: self._handle_event(agent_id, ev))
+                    attempt_start_mono = self.timeline.clock()
+                    self.timeline.record(
+                        "agent_start", agent_id=agent_id, attempt=attempt,
+                        model=cur_spec.model or None, workspace=str(cur_spec.workspace),
+                        trajectory=cur_log_path.name if cur_log_path else None,
+                    )
+                    result = await harness.run(cur_spec, on_event=lambda ev, a=attempt: self._handle_event(agent_id, ev, attempt=a))
                     self.results[agent_id] = result
                     self.agent_outcomes[agent_id] = {"status": result.status, "exit_code": result.exit_code,
                                                     "attempts": attempt, "error": (result.error or "")[:300]}
+                    unfinished = self.timeline.clear_inflight(agent_id, attempt)
+                    self.timeline.record(
+                        "agent_exit", agent_id=agent_id, attempt=attempt,
+                        step=self.timeline.agent_tool_steps.get(agent_id, 0) or None,
+                        status=result.status, exit_code=result.exit_code,
+                        duration_s=round(self.timeline.clock() - attempt_start_mono, 3),
+                        unfinished_tools=unfinished or None, error=(result.error or "")[:200] or None,
+                    )
                     self.backend.log(agent_id, "subharness_exit", {
                         "attempt": attempt, "status": result.status, "exit_code": result.exit_code,
                         "error": (result.error or "")[:500],
@@ -264,6 +317,8 @@ class MetaRunner:
                     })
                     await asyncio.sleep(min(float(self.config.get("subharness_retry_delay", 2.0)), max(0.0, deadline - time.monotonic())))
                 except asyncio.CancelledError:
+                    self.timeline.clear_inflight(agent_id, attempt)
+                    self.timeline.record("agent_exit", agent_id=agent_id, attempt=attempt, status="cancelled")
                     self.agent_outcomes[agent_id] = {"status": "cancelled", "attempts": attempt}
                     self.backend.agent_state(agent_id, "cancelled")
                     raise
@@ -293,6 +348,11 @@ class MetaRunner:
     async def run(self) -> dict[str, Any]:
         self.prepare()
         started_at = time.monotonic()
+        self.timeline.reset_clock()
+        self.timeline.record(
+            "run_start", organization=self.mode, subharness=self.kind,
+            max_seconds=self.max_seconds, max_tokens=self.max_tokens, max_agents=self.max_agents,
+        )
         deadline = started_at + self.max_seconds
         snap = self.backend.snapshot()
         for row in snap["agents"]:
@@ -353,6 +413,11 @@ class MetaRunner:
         except Exception as exc:
             self.backend.log("harness", "meta_export_failed", {"error": str(exc)[:300]})
         totals = self._usage_totals()
+        self.timeline.record(
+            "run_end", reason=self.reason, status=self.backend.snapshot()["status"],
+            elapsed_s=round(time.monotonic() - started_at, 3),
+            input_tokens=totals["input_tokens"], output_tokens=totals["output_tokens"],
+        )
         return {
             "status": self.backend.snapshot()["status"],
             "reason": self.reason,
@@ -362,4 +427,5 @@ class MetaRunner:
             "agents_started": len(self.started),
             "agent_results": self.agent_outcomes,
             "run_dir": str(self.run_dir),
+            "timeline_file": self.timeline.path.name,
         }

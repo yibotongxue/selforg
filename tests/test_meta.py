@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -252,6 +253,74 @@ class MetaRunnerTests(unittest.IsolatedAsyncioTestCase):
         summary = await runner.run()
         self.assertEqual(summary["reason"], "time_budget_exhausted")
         self.assertEqual(summary["status"], "paused")
+
+    async def test_timeline_records_steps_durations_usage_and_retry_log_paths(self):
+        log_paths = []
+
+        async def script(h, spec, on_event):
+            log_paths.append(spec.log_path)
+            if len(log_paths) == 1:
+                on_event(SubAgentEvent("tool_call", {"id": "t1", "name": "bash", "args": {"command": "ls"}}))
+                on_event(usage_ev(100, 10, 0.01))
+                return SubAgentResult(status="error", exit_code=1, error="crashed")
+            on_event(SubAgentEvent("tool_call", {"id": "t2", "name": "write", "args": {"file_path": "/app/out.txt", "content": "hi"}}))
+            await asyncio.sleep(0.01)
+            on_event(SubAgentEvent("tool_result", {"id": "t2", "name": "write", "is_error": False, "output": "wrote"}))
+            on_event(usage_ev(150, 20, 0.02))
+            (spec.workspace / "out.txt").write_text("hi", encoding="utf-8")
+            return ok_result(spec)
+
+        class SpyBackend(InMemoryStateBackend):
+            def __init__(self):
+                super().__init__()
+                self.logged = []
+
+            def log(self, actor, kind, data, task_id=None):
+                self.logged.append((actor, kind, data))
+                return super().log(actor, kind, data, task_id)
+
+        backend = SpyBackend()
+        run_dir = self.base / "timeline-retry"
+        runner = MetaRunner(run_dir, backend, {
+            "goal": "g", "acceptance": "a", "organization": "single", "subharness": "fake",
+            "max_seconds": 10, "subharness_retries": 1, "subharness_retry_delay": 0,
+        }, subharness_factory=lambda kind: FakeHarness(script, kind="fake"))
+        summary = await runner.run()
+        self.assertEqual(summary["reason"], "completed")
+        self.assertEqual(summary["timeline_file"], "timeline.jsonl")
+        self.assertEqual(log_paths[0].name, "subharness-agent-1.jsonl")
+        self.assertEqual(log_paths[1].name, "subharness-agent-1-attempt2.jsonl")
+        self.assertNotEqual(log_paths[0], log_paths[1])
+
+        rows = [json.loads(line) for line in (run_dir / "timeline.jsonl").read_text().splitlines()]
+        self.assertEqual([r["seq"] for r in rows], list(range(1, len(rows) + 1)))
+        t_monos = [r["t_mono"] for r in rows]
+        self.assertEqual(t_monos, sorted(t_monos))
+
+        starts = [r for r in rows if r["kind"] == "agent_start"]
+        self.assertEqual([r["attempt"] for r in starts], [1, 2])
+        calls = [r for r in rows if r["kind"] == "tool_call"]
+        self.assertEqual([(r["step"], r["call_id"], r["attempt"]) for r in calls], [(1, "t1", 1), (2, "t2", 2)])
+        results = [r for r in rows if r["kind"] == "tool_result"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["call_id"], "t2")
+        self.assertGreaterEqual(results[0]["duration_ms"], 5.0)
+        self.assertEqual(results[0]["is_error"], False)
+
+        exits = [r for r in rows if r["kind"] == "agent_exit"]
+        self.assertEqual(exits[0]["unfinished_tools"], 1)
+        self.assertEqual(exits[1]["status"], "completed")
+        self.assertEqual(rows[-1]["kind"], "run_end")
+        self.assertEqual(rows[-1]["input_tokens"], 250)
+        self.assertEqual(rows[-1]["output_tokens"], 30)
+
+        sub_tc = [d for _, kind, d in backend.logged if kind == "sub_tool_call"]
+        self.assertEqual(len(sub_tc), 2)
+        self.assertEqual(sub_tc[1]["call_id"], "t2")
+        self.assertEqual(sub_tc[1]["step"], 2)
+        sub_tr = [d for _, kind, d in backend.logged if kind == "sub_tool_result"]
+        self.assertEqual(len(sub_tr), 1)
+        self.assertEqual(sub_tr[0]["call_id"], "t2")
 
     def test_prompt_and_mcp_config_by_capability(self):
         backend = InMemoryStateBackend()
