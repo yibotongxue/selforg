@@ -11,8 +11,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 STYLE = {
     "claude-single": {"label": "Claude Code single", "color": "#2b5aa8", "marker": "o", "ls": "-"},
     "pi-single": {"label": "Pi single", "color": "#63b378", "marker": "D", "ls": "-"},
-    "claude-hybrid": {"label": "Claude Code hybrid（离线重放）", "color": "#c982a5", "marker": "^", "ls": "--"},
-    "pi-hybrid": {"label": "Pi hybrid（离线重放）", "color": "#d99a3d", "marker": "s", "ls": "--"},
+    "claude-hybrid": {"label": "Claude Code hybrid", "color": "#c982a5", "marker": "^", "ls": "--"},
+    "pi-hybrid": {"label": "Pi hybrid", "color": "#d99a3d", "marker": "s", "ls": "--"},
 }
 JOB_ORDER = ["claude-single", "pi-single", "claude-hybrid", "pi-hybrid"]
 
@@ -89,12 +89,13 @@ def main(argv=None):
         ax.plot(minutes, ys, label=st["label"], color=st["color"], marker=st["marker"],
                 markersize=8, linewidth=2.6, linestyle=st["ls"], zorder=3)
     style_axes(ax, minutes)
-    ax.set_title("四题均分（离线重放轨迹，pristine tests 离线评分）", loc="left", fontsize=15, fontweight="bold", pad=14)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=2, frameon=False, fontsize=11)
+    ax.set_title("四题均分（离线重放轨迹，pristine tests 评分）", loc="left", fontsize=15, fontweight="bold", pad=14)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=4, frameon=False, fontsize=11)
     fig.text(
         0.01, 0.01,
-        "口径：在断网容器中仅重放写文件动作（不执行 pip/网络下载与测试子进程），每 5 分钟切片用未修改测试评分，跑完 30 分后保持终值。\n"
-        "注：Pi single 在 sqlparse 首次尝试(0–8 分)的子进程日志被第 2 次重试覆盖，5/10 分均分点偏低（重放到终点源码一致率仍为 100%）。",
+        "口径：在断网容器中按原顺序重放轨迹命令（pytest / pip / 下载工具置空桩，剔除 PyPI 抄包污染），保留真实 shell 目录状态；\n"
+        "每 5 分钟切片恢复未修改测试离线评分，任务结束后分数保持。横轴为扣除宿主机休眠中断后的活跃运行时长。\n"
+        "注：Pi single 在 sqlparse 首次尝试(0–8 分钟)的子进程日志被第 2 次重试覆盖，其 5/10 分钟切片不含该段修改，故 4 题均分在这两点略偏低。",
         fontsize=9.5, color="#666666",
     )
     fig.subplots_adjust(left=0.07, right=0.98, top=0.91, bottom=0.25)
@@ -112,11 +113,11 @@ def main(argv=None):
         ax.plot(minutes, ys, label=st["label"], color=st["color"], marker=st["marker"],
                 markersize=8, linewidth=2.6, linestyle=st["ls"], zorder=3)
     style_axes(ax, minutes)
-    ax.set_title("三题均分（flask / duo / trio，轨迹完整无重试覆盖）", loc="left", fontsize=15, fontweight="bold", pad=14)
+    ax.set_title("三题均分（flask / duo / trio，活跃时长，离线重放）", loc="left", fontsize=15, fontweight="bold", pad=14)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2, frameon=False, fontsize=11)
     fig.text(
         0.01, 0.02,
-        "所有曲线均为断网离线重放结果（不执行网络下载，故不含 PyPI 抄包污染），切片恢复 pristine tests 后独立评分。",
+        "断网容器离线重放（不含网络下载与 PyPI 抄包），切片恢复 pristine tests 独立评分；横轴为扣除宿主机休眠中断后的活跃时长。",
         fontsize=9.5, color="#666666",
     )
     fig.subplots_adjust(left=0.07, right=0.98, top=0.91, bottom=0.23)
@@ -147,7 +148,8 @@ def main(argv=None):
     fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=4, frameon=False, fontsize=10.5)
     fig.text(
         0.02, 0.012,
-        "* sqlparse 的 Pi single 前 8 分钟（第 1 次尝试）日志被覆盖，其 5/10 分钟切片是从初始骨架仅重放第 2 次尝试命令的下界估计；其余 trial 重放终态源码均与真实终态一致。",
+        "* sqlparse 的 Pi single 第 1 次尝试(0–8 分钟)日志被第 2 次重试覆盖，5/10 分钟切片仅含第 2 次尝试修改（偏低）。横轴均为扣除宿主机休眠后的活跃时长。\n"
+        "所有曲线均在断网容器重放（不执行网络下载，无 PyPI 抄包污染），恢复 pristine tests 后离线评分；跑完任务后继续维持其最终得分。",
         fontsize=9.5, color="#666666",
     )
     fig.subplots_adjust(left=0.06, right=0.98, top=0.88, bottom=0.08, hspace=0.28, wspace=0.12)

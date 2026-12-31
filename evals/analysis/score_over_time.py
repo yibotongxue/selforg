@@ -1,11 +1,12 @@
 """Reconstruct Commit0 workspaces at time checkpoints from tool trajectories.
 
 Pure-stdlib driver: pairs outer ``sub_tool_call`` timestamps with sub-harness
-tool calls, replays file-mutating actions inside an offline Docker container
-(network downloads and test subprocesses disabled), snapshots at 5..30 minute
-marks, and grades each snapshot with the pristine Commit0 grader in separate
-offline containers. Also measures replay fidelity against the final live
-workspace exported by Harbor.
+tool calls, maps wall-clock timestamps to active execution time (compressing
+host-sleep gaps), and replays bash/write/edit calls inside an offline Docker
+container (network tools and pytest/pip stubbed out, preserving real shell cwd
+and /tmp state across calls). It snapshots at 5..30 minute active-time marks,
+grades snapshots with the pristine Commit0 grader in separate offline
+containers, and checks final source equality against Harbor's live export.
 """
 from __future__ import annotations
 
@@ -75,6 +76,10 @@ def clean(src):
         return src
 
 args = sys.argv[1:]
+if args and args[0] == "-m" and len(args) > 1 and args[1] == "pytest":
+    sys.exit(0)
+if args and args[0] == "-m" and len(args) > 1 and args[1] in ("pip", "build"):
+    sys.exit(1)
 if args and args[0] == "-":
     src = clean(sys.stdin.read())
     os.execv(REAL, [REAL, "-c", src] + args[1:])
@@ -155,6 +160,29 @@ def align_calls_to_timestamps(
     return out
 
 
+def build_suspend_mapper(rel_points: list[float], min_gap_sec: float = 600.0, compressed_to: float = 2.0):
+    """Return monotone mapper removing host-sleep wall-clock jumps from active time."""
+    pts = sorted(set([0.0] + [float(p) for p in rel_points if p >= 0]))
+    jumps: list[tuple[float, float]] = []
+    prev = 0.0
+    for p in pts:
+        if p - prev > min_gap_sec:
+            jumps.append((prev, p))
+        prev = p
+
+    def map_sec(r: float) -> float:
+        mapped = float(r)
+        for a, b in jumps:
+            span = b - a
+            if r >= b:
+                mapped -= (span - compressed_to)
+            elif r > a:
+                mapped -= (span - compressed_to) * ((r - a) / span)
+        return mapped
+
+    return map_sec, jumps
+
+
 def load_trial_timeline(trial_dir: Path, subharness: str) -> dict:
     evs = []
     with (trial_dir / "agent/selforg/events.jsonl").open(encoding="utf-8") as fh:
@@ -166,9 +194,14 @@ def load_trial_timeline(trial_dir: Path, subharness: str) -> dict:
     t_end = (max(stop_evs) if stop_evs else max(e["created_at"] for e in evs)) - t0
 
     sub_by_actor: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    all_sub_rel: list[float] = []
     for e in evs:
         if e["kind"] == "sub_tool_call":
             sub_by_actor[e["actor"]].append((float(e["created_at"]), str(e.get("data", {}).get("tool", ""))))
+            all_sub_rel.append(float(e["created_at"]) - t0)
+
+    map_sec, jumps = build_suspend_mapper(all_sub_rel + [t_end])
+    t_end_mapped = map_sec(t_end)
 
     actors = sorted({p.name[len("subharness-"):-len(".jsonl")] for p in (trial_dir / "agent/selforg").glob("subharness-*.jsonl")} | set(sub_by_actor))
     all_calls: list[tuple[float, str, str, dict]] = []
@@ -185,13 +218,20 @@ def load_trial_timeline(trial_dir: Path, subharness: str) -> dict:
         paired = align_calls_to_timestamps(calls, filtered)
         exact = len(paired) == len(calls)
         for ts, name, args in paired:
-            all_calls.append((round(ts - t0, 3), actor, name, args))
+            all_calls.append((round(map_sec(ts - t0), 3), actor, name, args))
         actor_stats[actor] = {
             "traj_calls": len(calls), "sub_events": len(ev_list),
             "used_sub_events": len(filtered), "paired": len(paired), "exact": exact,
         }
     all_calls.sort(key=lambda x: (x[0], x[1]))
-    return {"t0": t0, "t_end_rel": round(t_end, 3), "calls": all_calls, "actor_stats": actor_stats}
+    return {
+        "t0": t0,
+        "t_end_rel": round(t_end_mapped, 3),
+        "suspend_jumps_removed": len(jumps),
+        "suspend_seconds_removed": round(sum((b - a) - 2.0 for a, b in jumps), 1),
+        "calls": all_calls,
+        "actor_stats": actor_stats,
+    }
 
 
 MUTATING_RE = re.compile(
@@ -203,6 +243,25 @@ MUTATING_RE = re.compile(
 
 def is_mutating_bash(cmd: str) -> bool:
     return bool(MUTATING_RE.search(cmd or ""))
+
+
+CD_RE = re.compile(r"(?:^|&&|\|\||;|\n)\s*cd(?:\s+([^;&|\n]+?))?(?=\s*(?:&&|\|\||;|$|\n))")
+
+
+def update_cwd_from_bash(cwd: str, cmd: str) -> str:
+    import posixpath
+    cur = cwd or "/app"
+    for m in CD_RE.finditer(cmd or ""):
+        raw = (m.group(1) or "").strip()
+        if raw.startswith(("'", '"')) and raw.endswith(raw[0]) and len(raw) >= 2:
+            raw = raw[1:-1]
+        if not raw or raw == "~":
+            cur = "/root"
+        elif raw == "-":
+            continue
+        else:
+            cur = posixpath.normpath(posixpath.join(cur, raw))
+    return cur
 
 
 def map_target_path(root_app: Path, root_tmp: Path, raw: str) -> Path:
@@ -217,15 +276,18 @@ def map_target_path(root_app: Path, root_tmp: Path, raw: str) -> Path:
     return root_app / raw
 
 
-def apply_write_or_edit(root_app: Path, root_tmp: Path, name: str, args: dict) -> str | None:
+def apply_write_or_edit(root_app: Path, root_tmp: Path, name: str, args: dict, cwd: str = "/app") -> str | None:
     low = name.lower()
+    raw_path = args.get("file_path") or args.get("path") or ""
+    if raw_path and not raw_path.startswith("/"):
+        raw_path = str(Path(cwd) / raw_path)
     if low == "write":
-        p = map_target_path(root_app, root_tmp, args.get("file_path") or args.get("path") or "")
+        p = map_target_path(root_app, root_tmp, raw_path)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(args.get("content", ""), encoding="utf-8")
         return None
     if low in ("edit", "multiedit"):
-        p = map_target_path(root_app, root_tmp, args.get("file_path") or args.get("path") or "")
+        p = map_target_path(root_app, root_tmp, raw_path)
         if not p.is_file():
             return f"missing file {p}"
         text = p.read_text(encoding="utf-8", errors="replace")
@@ -380,12 +442,14 @@ def replay_and_grade_one(job: dict, task: str, work_root: Path, keep_snapshots: 
         saved_snaps[minutes_mark] = dst
         return dst
 
+    bash_total = 0
     bash_executed = 0
     bash_nonzero = 0
     bash_timeouts = 0
     write_edit_applied = 0
     edit_misses = 0
     env_path_arg = f"PATH={REPLAY_ENV_PATH}"
+    cwd_by_actor: dict[str, str] = defaultdict(lambda: "/app")
 
     try:
         for rel_sec, actor, name, args in calls:
@@ -395,27 +459,47 @@ def replay_and_grade_one(job: dict, task: str, work_root: Path, keep_snapshots: 
             if rel_sec > CHECKPOINTS_SEC[-1]:
                 break
             low = name.lower()
+            cwd = cwd_by_actor[actor]
             if low in ("write", "edit", "multiedit"):
-                err = apply_write_or_edit(app_dir, tmp_dir, name, args)
+                err = apply_write_or_edit(app_dir, tmp_dir, name, args, cwd=cwd)
                 if err:
                     edit_misses += 1
                 else:
                     write_edit_applied += 1
             elif low == "bash":
                 cmd = str(args.get("command") or "")
-                if is_mutating_bash(cmd):
-                    bash_executed += 1
-                    try:
+                bash_total += 1
+                wrapped = "trap 'printf \"\\n__SELFORG_CWD__%s\\n\" \"$PWD\"' EXIT\n" + cmd
+                try:
+                    p = run_cmd([
+                        "docker", "exec", "-w", cwd, "-e", env_path_arg, "-e", "PYTHONDONTWRITEBYTECODE=1",
+                        cid, "timeout", "-k", "1", "5", "bash", "-c", wrapped,
+                    ], timeout=12)
+                    marker_cwd = None
+                    for line in (p.stdout or "").splitlines():
+                        if line.startswith("__SELFORG_CWD__"):
+                            marker_cwd = line[len("__SELFORG_CWD__"):].strip()
+                    if marker_cwd is None and ("chdir" in (p.stderr or "").lower() or p.returncode == 127):
+                        cwd = "/app"
                         p = run_cmd([
-                            "docker", "exec", "-w", "/app", "-e", env_path_arg,
-                            cid, "timeout", "5", "bash", "-c", cmd,
+                            "docker", "exec", "-w", cwd, "-e", env_path_arg, "-e", "PYTHONDONTWRITEBYTECODE=1",
+                            cid, "timeout", "-k", "1", "5", "bash", "-c", wrapped,
                         ], timeout=12)
+                        for line in (p.stdout or "").splitlines():
+                            if line.startswith("__SELFORG_CWD__"):
+                                marker_cwd = line[len("__SELFORG_CWD__"):].strip()
+                    if marker_cwd and marker_cwd.startswith(("/app", "/tmp", "/root")):
+                        cwd_by_actor[actor] = marker_cwd
+                    elif is_mutating_bash(cmd):
+                        cwd_by_actor[actor] = update_cwd_from_bash(cwd, cmd)
+                    if is_mutating_bash(cmd):
+                        bash_executed += 1
                         if p.returncode != 0:
                             bash_nonzero += 1
-                            if p.returncode == 124:
+                            if p.returncode in (124, 137):
                                 bash_timeouts += 1
-                    except subprocess.TimeoutExpired:
-                        bash_timeouts += 1
+                except subprocess.TimeoutExpired:
+                    bash_timeouts += 1
         while next_cp is not None:
             snap_at(next_cp)
             next_cp = next(cp_iter, None)
@@ -457,7 +541,10 @@ def replay_and_grade_one(job: dict, task: str, work_root: Path, keep_snapshots: 
         "task": task,
         "trial_dir": str(trial_dir.relative_to(REPO_ROOT)),
         "t_end_rel": timeline["t_end_rel"],
+        "suspend_jumps_removed": timeline["suspend_jumps_removed"],
+        "suspend_seconds_removed": timeline["suspend_seconds_removed"],
         "actor_stats": timeline["actor_stats"],
+        "bash_total": bash_total,
         "bash_executed": bash_executed,
         "bash_nonzero": bash_nonzero,
         "bash_timeouts": bash_timeouts,

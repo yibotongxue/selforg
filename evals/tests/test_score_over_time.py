@@ -6,9 +6,11 @@ import unittest
 from evals.analysis.score_over_time import (
     align_calls_to_timestamps,
     apply_write_or_edit,
+    build_suspend_mapper,
     compare_py_trees,
     extract_traj_calls,
     is_mutating_bash,
+    update_cwd_from_bash,
 )
 
 
@@ -67,6 +69,34 @@ class ScoreOverTimeTests(unittest.TestCase):
         self.assertTrue(is_mutating_bash("sed -i 's/a/b/' src/a.py"))
         self.assertFalse(is_mutating_bash("cd /app && ls -la src && pytest -q"))
         self.assertFalse(is_mutating_bash("grep -R 'pass' src/flask 2>&1 | head -50"))
+
+    def test_build_suspend_mapper_removes_sleep_gap(self):
+        # Sleep jump between active t=680 and wall t=3720; checkpoints inside jump map into gap start.
+        mapper, jumps = build_suspend_mapper([100.0, 680.0, 3720.0, 3800.0], min_gap_sec=600.0, compressed_to=2.0)
+        self.assertEqual(jumps, [(680.0, 3720.0)])
+        self.assertAlmostEqual(mapper(680.0), 680.0)
+        self.assertAlmostEqual(mapper(3720.0), 682.0)
+        self.assertAlmostEqual(mapper(3800.0), 762.0)
+        self.assertAlmostEqual(mapper(800.0), 680.0 + 2.0 * 120.0 / 3040.0, places=6)
+        self.assertTrue(jumps)
+
+    def test_write_with_relative_cwd(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "app"
+            tmp = Path(td) / "tmp"
+            (app / "pkg" / "src").mkdir(parents=True)
+            tmp.mkdir()
+            apply_write_or_edit(app, tmp, "Write", {"path": "src/b.py", "content": "y = 1"}, cwd="/app/pkg")
+            self.assertEqual((app / "pkg/src/b.py").read_text(), "y = 1")
+
+    def test_update_cwd_from_bash_tracks_readonly_and_write_cd(self):
+        c = update_cwd_from_bash("/app", "cd /app/cachetools && cat src/cachetools/keys.py")
+        self.assertEqual(c, "/app/cachetools")
+        c2 = update_cwd_from_bash(c, "cd ../sqlparse; ls tests/")
+        self.assertEqual(c2, "/app/sqlparse")
+        c3 = update_cwd_from_bash("/app", "cd cachetools && python - <<'EOF'\nprint(1)\nEOF")
+        self.assertEqual(c3, "/app/cachetools")
+        self.assertEqual(update_cwd_from_bash("/app", "cd /tmp && cd /nonexistent && ls"), "/nonexistent")
 
     def test_compare_py_trees_ignores_tests_and_caches(self):
         with tempfile.TemporaryDirectory() as td:
